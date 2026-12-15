@@ -46,6 +46,9 @@
   function anySavedData(){
     return !!saved?.data?.deckHash;
   }
+  function scoringIsStale(data){
+    return data?.freshness?.scoringVersionCurrent === false;
+  }
   function render(){
     const exists=!!list?.entries?.length;
     const same=!!validSaved();
@@ -72,14 +75,15 @@
     }
     const d=saved.data;
     const p=d.powerLevel||{},b=d.bracket||{},w=d.winSpeed||{};
-    const good=!!same;
+    const staleScoring=scoringIsStale(d);
     const power=p.display??p.level??'—';
     const bracket=b.number??'—';
     const win=(w.display||w.range||(w.typical?'Turno '+w.typical:'Non stimata'));
     const interval=p.interval&&Number.isFinite(Number(p.interval.low))&&Number.isFinite(Number(p.interval.high))?
       ' ('+esc(p.interval.low)+'–'+esc(p.interval.high)+')':'';
     let output='';
-    if(!good) output+='<div class="scryNotice">⚠️ Questa analisi appartiene a una versione precedente della lista. Rianalizza le carte aggiornate.</div>';
+    if(!same) output+='<div class="scryNotice">⚠️ Questa analisi appartiene a una versione precedente della lista. Rianalizza le carte aggiornate.</div>';
+    if(staleScoring) output+='<div class="scryNotice">⚠️ Il bracket e il Power Level sono stati calcolati con un metodo ScryCheck precedente. Se vuoi i valori aggiornati, usa «Rianalizza questa lista».</div>';
     if(d.incomplete)output+='<div class="scryNotice">⚠️ Analisi incompleta: meno di 95 carte riconosciute. Le stime potrebbero essere meno affidabili.</div>';
     output+='<div class="scrySummary">'+
       '<div class="scryStat"><span>Power Level</span><strong>'+esc(power)+'</strong><small>'+esc(p.tier||p.label||'')+interval+'</small></div>'+
@@ -109,12 +113,19 @@
     const detail=String(d.deckUrl||'');
     if(/^https:\/\/scrycheck\.com\/deck\/[a-f0-9]{16,64}\/?$/i.test(detail))
       output+='<a class="scryLink" href="'+esc(detail)+'" target="_blank" rel="noopener noreferrer">Apri l’analisi completa su ScryCheck ↗</a>';
-    output+='<p class="note">Dati di ScryCheck · '+esc(saved.at?.slice(0,10)||'')+
+    const analyzedAt=d.freshness?.lastAnalyzedAt;
+    const dateNote=typeof analyzedAt==='string' && analyzedAt
+      ? ' · Analisi del '+esc(analyzedAt.slice(0,10))
+      : saved.at ? ' · Salvato il '+esc(saved.at.slice(0,10)) : '';
+    output+='<p class="note">Dati di ScryCheck'+dateNote+
       (d.scoringVersion?' · Metodo '+esc(d.scoringVersion):'')+
       '. Valutazioni indicative, non bracket ufficiali.</p>';
     $('scryResults').innerHTML=output;
-    if(!loading) setMessage(good?'Risultato salvato per questa lista. Puoi rileggerlo senza consumare una nuova analisi.':
-      'La lista è cambiata: l’analisi precedente non rappresenta più il mazzo attuale.',!good);
+    if(!loading) {
+      if(!same) setMessage('La lista è cambiata: l’analisi precedente non rappresenta più il mazzo attuale.',true);
+      else if(staleScoring) setMessage('Risultato salvato con il metodo precedente. Rileggere non ricalcola il punteggio.');
+      else setMessage('Risultato salvato per questa lista. Puoi rileggerlo senza consumare una nuova analisi.');
+    }
   }
   function storedCode(){
     try{return localStorage.getItem(DEVICE_CODE_KEY)||''}catch(e){return ''}
@@ -235,7 +246,9 @@
       saved=stored;
       rememberCode(code);
       $('scryAccessCode').value='';
-      setMessage(fresh?'Analisi completata e salvata!':'Risultato riletto e aggiornato senza nuova analisi.');
+      setMessage(fresh?'Analisi completata e salvata!':
+        scoringIsStale(data)?'Risultato riletto, non ricalcolato: usa ancora il metodo precedente.':
+        'Risultato salvato recuperato da ScryCheck. Nessun ricalcolo effettuato.');
     }catch(e){
       if(currentEpoch===epoch && deck?.id===id) setMessage(e.name==='AbortError'?
         'Tempo di attesa scaduto: controlla se l’analisi è stata salvata su ScryCheck.':
